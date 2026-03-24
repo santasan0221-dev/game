@@ -1,0 +1,149 @@
+# Auto Short Video Generator - Configuration
+# Copy this to config.local.yaml and fill in your credentials
+
+# ========================================
+# AI Settings
+# ========================================
+anthropic:
+  model: "claude-opus-4-6"
+  max_tokens: 4096
+
+# ========================================
+# Research Settings
+# ========================================
+research:
+  platforms:
+    - youtube_shorts
+    - tiktok
+    - instagram_reels
+
+  youtube:
+    # Get from: https://console.cloud.google.com/
+    api_key: "${YOUTUBE_API_KEY}"
+    max_results: 20
+    # カテゴリ (0=全て, 10=音楽, 17=スポーツ, 22=Blog, 23=コメディ, 24=エンタメ, 28=サイエンス)
+    category_id: "0"
+    region_code: "JP"
+    order: "viewCount"  # viewCount, rating, relevance, date
+
+  tiktok:
+    # TikTok Research API (申請が必要)
+    # 代替: web scraping
+    use_scraping: true
+    hashtags:
+      - "バズり"
+      - "viral"
+      - "ためになる"
+      - "知識"
+    max_results: 20
+
+  instagram:
+    username: "${INSTAGRAM_USERNAME}"
+    password: "${INSTAGRAM_PASSWORD}"
+    hashtags:
+      - "reels"
+      - "バズ"
+      - "ためになる"
+    max_results: 20
+
+# ========================================
+# Video Generation Settings
+# ========================================
+video:
+  # 縦型動画 (9:16)
+  width: 1080
+  height: 1920
+  fps: 30
+  duration_max: 60  # seconds
+  duration_min: 15  # seconds
+
+  # テキストスタイル
+  font_size: 72
+  font_color: "white"
+  stroke_color: "black"
+  stroke_width: 3
+
+  # TTS設定
+  tts:
+    language: "ja"
+    speed: 1.2  # 話速 (1.0が標準)
+
+  # BGM設定
+  bgm:
+    enabled: true
+    volume: 0.15  # メイン音声に対するBGMの音量比
+
+  # 背景設定
+  background:
+    type: "gradient"  # gradient, solid, image, video
+    colors:
+      - "#1a1a2e"
+      - "#16213e"
+
+# ========================================
+# Script Template Settings
+# ========================================
+script:
+  # コンテンツジャンル
+  genres:
+    - "知識・学び"
+    - "ライフハック"
+    - "ビジネス"
+    - "健康・美容"
+    - "テクノロジー"
+
+  # 構成テンプレート
+  structure:
+    hook_duration: 3     # 最初の掴み (秒)
+    main_duration: 45    # メインコンテンツ (秒)
+    cta_duration: 5      # CTA (秒)
+
+  # ターゲット
+  target_audience: "20代〜40代の日本人"
+  tone: "親しみやすく、テンポよく"
+
+# ========================================
+# Posting Settings
+# ========================================
+posting:
+  youtube:
+    enabled: true
+    credentials_file: "credentials/youtube_oauth.json"
+    token_file: "credentials/youtube_token.json"
+    default_category: "22"  # People & Blogs
+    default_tags:
+      - "ショート"
+      - "shorts"
+      - "バズ"
+    privacy: "public"  # public, private, unlisted
+
+  tiktok:
+    enabled: false  # TikTok APIは申請制のため
+    session_id: "${TIKTOK_SESSION_ID}"
+
+  instagram:
+    enabled: true
+    username: "${INSTAGRAM_USERNAME}"
+    password: "${INSTAGRAM_PASSWORD}"
+
+# ========================================
+# Output Settings
+# ========================================
+output:
+  base_dir: "./output"
+  scripts_dir: "./output/scripts"
+  videos_dir: "./output/videos"
+  logs_dir: "./output/logs"
+
+# ========================================
+# Pipeline Settings
+# ========================================
+pipeline:
+  # 自動実行の間隔 (cron形式)
+  schedule: "0 9 * * *"  # 毎日9時
+
+  # 1回の実行で生成する動画数
+  videos_per_run: 3
+
+  # エラー時のリトライ回数
+  max_retries: 3

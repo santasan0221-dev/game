@@ -1,0 +1,16 @@
+.env
+config.local.yaml
+credentials/
+output/videos/*.mp4
+output/videos/*.avi
+output/logs/*.log
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.DS_Store
+*.egg-info/
+dist/
+build/
+.pytest_cache/
