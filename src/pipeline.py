@@ -57,21 +57,23 @@ class VideoGenerationPipeline:
 
     def __init__(self, config: dict):
         self.config = config
-        self.api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+        self.api_key = os.environ.get("GEMINI_API_KEY", "")
         if not self.api_key:
             raise ValueError(
-                "ANTHROPIC_API_KEY が設定されていません。\n"
-                ".env ファイルに ANTHROPIC_API_KEY=your_key を設定してください。"
+                "GEMINI_API_KEY が設定されていません。\n"
+                ".env ファイルに GEMINI_API_KEY=your_key を設定してください。\n"
+                "APIキー取得: https://aistudio.google.com/app/apikey"
             )
 
-        ai_config = config.get("anthropic", {})
-        self.model = ai_config.get("model", "claude-opus-4-6")
+        ai_config = config.get("gemini", {})
+        self.model = ai_config.get("model", "gemini-2.0-flash")
+        self.temperature = ai_config.get("temperature", 0.8)
 
         self.researcher = ContentResearcher(config.get("research", {}))
         self.analyzer = ViralAnalyzer(
             api_key=self.api_key,
             model=self.model,
-            max_tokens=ai_config.get("max_tokens", 2048),
+            temperature=self.temperature,
         )
         self.script_gen = ScriptGenerator(
             api_key=self.api_key,

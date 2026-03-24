@@ -163,17 +163,18 @@ def script(ctx, theme, genre, count, preview):
         console.print(f"[red]エラー: {e}[/red]")
         sys.exit(1)
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+    api_key = os.environ.get("GEMINI_API_KEY", "")
     if not api_key:
-        console.print("[red]ANTHROPIC_API_KEY が設定されていません[/red]")
+        console.print("[red]GEMINI_API_KEY が設定されていません[/red]")
+        console.print("[dim]取得: https://aistudio.google.com/app/apikey[/dim]")
         sys.exit(1)
 
     from src.analyzer import ViralAnalyzer
     from src.script_generator import ScriptGenerator
     from src.video_creator import VideoCreator
 
-    ai_config = config.get("anthropic", {})
-    model = ai_config.get("model", "claude-opus-4-6")
+    ai_config = config.get("gemini", {})
+    model = ai_config.get("model", "gemini-2.0-flash")
 
     # デフォルトパターンを使用
     analyzer = ViralAnalyzer(api_key, model)
@@ -364,7 +365,7 @@ def setup(ctx):
     table.add_column("状態")
 
     env_vars = [
-        ("ANTHROPIC_API_KEY", "必須"),
+        ("GEMINI_API_KEY", "必須 (https://aistudio.google.com/app/apikey)"),
         ("YOUTUBE_API_KEY", "YouTube Shorts リサーチに必要"),
         ("INSTAGRAM_USERNAME", "Instagram に必要"),
         ("INSTAGRAM_PASSWORD", "Instagram に必要"),

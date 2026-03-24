@@ -1,13 +1,16 @@
 """
 Script Generator Module
-Claude AI を使ってバイラルパターンに基づいた動画台本を生成するモジュール。
+Google Gemini API を使ってバイラルパターンに基づいた動画台本を生成するモジュール。
+
+無料枠:
+  gemini-2.0-flash: 15 RPM / 1,500 RPD (無料)
 """
 import json
 import logging
 import re
 from datetime import datetime
 
-import anthropic
+import google.generativeai as genai
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from .models import ViralPattern, VideoScript
@@ -41,7 +44,8 @@ SCRIPT_GENERATION_PROMPT = """あなたはTikTok・YouTubeショート・Instagr
 - トーン: {tone}
 - ターゲット: {target_audience}
 
-## 出力形式（必ずこのJSONフォーマットで出力）
+## 出力形式
+以下のJSONのみを出力してください（前後に説明文・マークダウンを入れないこと）:
 ```json
 {{
   "title": "動画タイトル（SNS投稿用、40文字以内）",
@@ -67,8 +71,7 @@ SCRIPT_GENERATION_PROMPT = """あなたはTikTok・YouTubeショート・Instagr
 }}
 ```
 
-narration_textは実際にTTSで読み上げる全文です。
-自然な話し言葉で書いてください。
+narration_textは実際にTTSで読み上げる全文です。自然な話し言葉で書いてください。
 on_screen_textsは各シーンで画面に表示する字幕テキストです。
 """
 
@@ -77,7 +80,7 @@ THEME_SUGGESTION_PROMPT = """あなたはショート動画のコンテンツ戦
 ジャンル「{genre}」で現在トレンドのテーマを{count}個提案してください。
 各テーマは具体的で、{target_audience}が興味を持つ内容にしてください。
 
-JSON形式で出力：
+以下のJSONのみを出力してください:
 {{
   "themes": [
     {{
@@ -90,12 +93,22 @@ JSON形式で出力：
 
 
 class ScriptGenerator:
-    """Claude API を使って動画台本を生成する"""
+    """Google Gemini API を使って動画台本を生成する"""
 
-    def __init__(self, api_key: str, config: dict, model: str = "claude-opus-4-6"):
-        self.client = anthropic.Anthropic(api_key=api_key)
+    def __init__(self, api_key: str, config: dict, model: str = "gemini-2.0-flash"):
+        genai.configure(api_key=api_key)
         self.config = config
-        self.model = model
+        self.model_name = model
+        self.generation_config = genai.types.GenerationConfig(
+            temperature=0.9,   # 台本は創造性高めに
+            max_output_tokens=2048,
+        )
+
+    def _get_model(self) -> genai.GenerativeModel:
+        return genai.GenerativeModel(
+            model_name=self.model_name,
+            generation_config=self.generation_config,
+        )
 
     @retry(
         stop=stop_after_attempt(3),
@@ -103,9 +116,10 @@ class ScriptGenerator:
     )
     def generate(self, pattern: ViralPattern, theme: str) -> VideoScript:
         """バイラルパターンとテーマから台本を生成"""
-        logger.info(f"台本生成中: テーマ「{theme}」, ジャンル「{pattern.genre}」")
+        logger.info(f"台本生成中: テーマ「{theme}」, ジャンル「{pattern.genre}」(model: {self.model_name})")
 
         key_elements_str = "\n".join(f"  - {e}" for e in pattern.key_elements)
+        tone = self.config.get("script", {}).get("tone", "親しみやすく、テンポよく")
 
         prompt = SCRIPT_GENERATION_PROMPT.format(
             genre=pattern.genre,
@@ -118,24 +132,17 @@ class ScriptGenerator:
             title_pattern=pattern.title_pattern,
             cta_style=pattern.cta_style,
             theme=theme,
-            tone=self.config.get("script", {}).get("tone", "親しみやすく、テンポよく"),
+            tone=tone,
         )
 
-        message = self.client.messages.create(
-            model=self.model,
-            max_tokens=2048,
-            messages=[{"role": "user", "content": prompt}],
-        )
-
-        response_text = message.content[0].text
-        script = self._parse_script_response(response_text, pattern)
+        model = self._get_model()
+        response = model.generate_content(prompt)
+        script = self._parse_response(response.text, pattern)
 
         logger.info(f"台本生成完了: 「{script.title}」({script.estimated_duration}秒)")
         return script
 
-    def generate_batch(
-        self, pattern: ViralPattern, themes: list[str]
-    ) -> list[VideoScript]:
+    def generate_batch(self, pattern: ViralPattern, themes: list[str]) -> list[VideoScript]:
         """複数テーマの台本を一括生成"""
         scripts = []
         for theme in themes:
@@ -156,15 +163,11 @@ class ScriptGenerator:
             target_audience=pattern.target_audience,
         )
 
-        message = self.client.messages.create(
-            model=self.model,
-            max_tokens=1024,
-            messages=[{"role": "user", "content": prompt}],
-        )
+        model = self._get_model()
+        response = model.generate_content(prompt)
 
         try:
-            text = message.content[0].text
-            json_match = re.search(r'\{.*\}', text, re.DOTALL)
+            json_match = re.search(r'\{.*\}', response.text, re.DOTALL)
             if json_match:
                 data = json.loads(json_match.group())
                 themes = data.get("themes", [])
@@ -173,15 +176,13 @@ class ScriptGenerator:
         except (json.JSONDecodeError, AttributeError) as e:
             logger.warning(f"テーマ提案のパースエラー: {e}")
 
-        # フォールバック
         return [
             {"theme": f"{pattern.genre}の豆知識", "reason": "実用的", "hook_idea": "知らないと損！"},
             {"theme": f"今すぐできる{pattern.genre}術", "reason": "即実践可能", "hook_idea": "たった3分でできる"},
         ]
 
-    def _parse_script_response(self, text: str, pattern: ViralPattern) -> VideoScript:
-        """Claude のレスポンスを VideoScript に変換"""
-        # JSON部分を抽出
+    def _parse_response(self, text: str, pattern: ViralPattern) -> VideoScript:
+        """Gemini のレスポンスを VideoScript に変換"""
         json_match = re.search(r'```json\s*(.*?)\s*```', text, re.DOTALL)
         if not json_match:
             json_match = re.search(r'\{.*\}', text, re.DOTALL)
@@ -193,7 +194,6 @@ class ScriptGenerator:
         try:
             raw = json_match.group(1) if '```' in text else json_match.group()
             data = json.loads(raw)
-
             return VideoScript(
                 title=data.get("title", "バイラル動画"),
                 genre=data.get("genre", pattern.genre),
@@ -241,13 +241,11 @@ class ScriptGenerator:
         from pathlib import Path
 
         Path(output_dir).mkdir(parents=True, exist_ok=True)
-
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         safe_title = sanitize_filename(script.title)
-        filename = f"{timestamp}_{safe_title}.json"
-        filepath = os.path.join(output_dir, filename)
+        filepath = os.path.join(output_dir, f"{timestamp}_{safe_title}.json")
 
-        script_data = {
+        data = {
             "title": script.title,
             "genre": script.genre,
             "target_audience": script.target_audience,
@@ -262,7 +260,7 @@ class ScriptGenerator:
         }
 
         with open(filepath, "w", encoding="utf-8") as f:
-            json.dump(script_data, f, ensure_ascii=False, indent=2)
+            json.dump(data, f, ensure_ascii=False, indent=2)
 
         logger.info(f"台本を保存しました: {filepath}")
         return filepath

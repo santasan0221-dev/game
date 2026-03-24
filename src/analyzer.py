@@ -1,12 +1,16 @@
 """
 Analyzer Module
-Claude AI を使ってバイラル動画の成功要素を分析するモジュール。
+Google Gemini API を使ってバイラル動画の成功要素を分析するモジュール。
+
+無料枠:
+  gemini-2.0-flash: 15 RPM / 1,500 RPD / 1M TPM (無料)
+  gemini-1.5-pro:    2 RPM /    50 RPD / 32K TPM (無料)
 """
 import json
 import logging
-from typing import Optional
+import re
 
-import anthropic
+import google.generativeai as genai
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from .models import ViralPost, ViralPattern
@@ -36,7 +40,7 @@ ANALYSIS_PROMPT = """あなたはショート動画のバイラル分析の専�
 10. **ジャンル**: このコンテンツの主なジャンル（1つ）
 
 ## 出力形式
-以下のJSONフォーマットで回答してください：
+必ず以下のJSONのみを出力してください（前後に説明文を入れないこと）:
 ```json
 {{
   "hook_style": "疑問形で始まり、視聴者の好奇心を刺激する",
@@ -61,12 +65,21 @@ ANALYSIS_PROMPT = """あなたはショート動画のバイラル分析の専�
 
 
 class ViralAnalyzer:
-    """Claude API を使ってバイラル要素を分析する"""
+    """Google Gemini API を使ってバイラル要素を分析する"""
 
-    def __init__(self, api_key: str, model: str = "claude-opus-4-6", max_tokens: int = 2048):
-        self.client = anthropic.Anthropic(api_key=api_key)
-        self.model = model
-        self.max_tokens = max_tokens
+    def __init__(self, api_key: str, model: str = "gemini-2.0-flash", temperature: float = 0.8):
+        genai.configure(api_key=api_key)
+        self.model_name = model
+        self.generation_config = genai.types.GenerationConfig(
+            temperature=temperature,
+            max_output_tokens=2048,
+        )
+
+    def _get_model(self) -> genai.GenerativeModel:
+        return genai.GenerativeModel(
+            model_name=self.model_name,
+            generation_config=self.generation_config,
+        )
 
     @retry(
         stop=stop_after_attempt(3),
@@ -77,26 +90,18 @@ class ViralAnalyzer:
         if not posts:
             raise ValueError("分析する投稿がありません")
 
-        # 上位10件に絞る
         top_posts = sorted(posts, key=lambda p: p.view_count, reverse=True)[:10]
-
-        # 投稿データを整形
         posts_data = self._format_posts_for_analysis(top_posts)
 
         prompt = ANALYSIS_PROMPT.format(posts_data=posts_data)
         if genre_hint:
             prompt += f"\n\n注意: 特に「{genre_hint}」ジャンルの観点から分析してください。"
 
-        logger.info(f"Claude API で {len(top_posts)} 件の投稿を分析中...")
+        logger.info(f"Gemini API で {len(top_posts)} 件の投稿を分析中... (model: {self.model_name})")
 
-        message = self.client.messages.create(
-            model=self.model,
-            max_tokens=self.max_tokens,
-            messages=[{"role": "user", "content": prompt}],
-        )
-
-        response_text = message.content[0].text
-        pattern = self._parse_analysis_response(response_text)
+        model = self._get_model()
+        response = model.generate_content(prompt)
+        pattern = self._parse_response(response.text)
 
         logger.info(f"分析完了: ジャンル={pattern.genre}, 最適時間={pattern.optimal_duration}秒")
         return pattern
@@ -112,23 +117,18 @@ class ViralAnalyzer:
 動画時間: {post.duration}秒
 プラットフォーム: {post.platform.value}
 
-JSON形式で回答：
+以下のJSONのみを出力してください:
 {{
   "viral_reasons": ["理由1", "理由2", "理由3"],
   "key_phrase": "この動画の核心フレーズ",
-  "replication_tips": "この動画スタイルを参考にする際のアドバイス"
+  "replication_tips": "このスタイルを参考にする際のアドバイス"
 }}"""
 
-        message = self.client.messages.create(
-            model=self.model,
-            max_tokens=512,
-            messages=[{"role": "user", "content": prompt}],
-        )
+        model = self._get_model()
+        response = model.generate_content(prompt)
 
         try:
-            import re
-            text = message.content[0].text
-            json_match = re.search(r'\{.*\}', text, re.DOTALL)
+            json_match = re.search(r'\{.*\}', response.text, re.DOTALL)
             if json_match:
                 return json.loads(json_match.group())
         except (json.JSONDecodeError, AttributeError):
@@ -137,7 +137,6 @@ JSON形式で回答：
         return {"viral_reasons": [], "key_phrase": "", "replication_tips": ""}
 
     def _format_posts_for_analysis(self, posts: list[ViralPost]) -> str:
-        """投稿データを分析用テキストに整形"""
         lines = []
         for i, post in enumerate(posts, 1):
             lines.append(f"""
@@ -153,21 +152,20 @@ JSON形式で回答：
 """)
         return "\n".join(lines)
 
-    def _parse_analysis_response(self, text: str) -> ViralPattern:
-        """Claude のレスポンスを ViralPattern に変換"""
-        import re
-
-        # JSON部分を抽出
+    def _parse_response(self, text: str) -> ViralPattern:
+        """Gemini のレスポンスを ViralPattern に変換"""
+        # ```json ... ``` ブロックを抽出
         json_match = re.search(r'```json\s*(.*?)\s*```', text, re.DOTALL)
         if not json_match:
             json_match = re.search(r'\{.*\}', text, re.DOTALL)
 
         if not json_match:
-            logger.warning("JSONのパースに失敗しました。デフォルト値を使用します。")
+            logger.warning("JSONのパースに失敗。デフォルト値を使用します。")
             return self._default_pattern()
 
         try:
-            data = json.loads(json_match.group(1) if '```' in text else json_match.group())
+            raw = json_match.group(1) if '```' in text else json_match.group()
+            data = json.loads(raw)
             return ViralPattern(
                 hook_style=data.get("hook_style", "疑問形で始まる"),
                 content_type=data.get("content_type", "知識・学び"),

@@ -2,11 +2,16 @@
 # Copy this to config.local.yaml and fill in your credentials
 
 # ========================================
-# AI Settings
+# AI Settings (Google Gemini)
 # ========================================
-anthropic:
-  model: "claude-opus-4-6"
-  max_tokens: 4096
+gemini:
+  # 無料枠: Flash=1日1500回, Pro=1日50回
+  # https://ai.google.dev/pricing
+  model: "gemini-2.0-flash"         # 推奨: 無料枠が大きい高速モデル
+  # model: "gemini-1.5-pro"         # 高品質だが無料枠少なめ (50回/日)
+  # model: "gemini-2.0-flash-lite"  # 最安・最速 (さらに無料枠大)
+  temperature: 0.8
+  max_output_tokens: 4096
 
 # ========================================
 # Research Settings
